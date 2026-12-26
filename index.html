@@ -1,0 +1,869 @@
+
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>智能扫码工具 - 二维码与条形码识别</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts: Inter & Noto Sans SC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  
+  <!-- 离线/客户端解码库: html5-qrcode (支持二维码及主流条形码) & jsQR (作为高容错图片解码备用) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans SC', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eff6ff',
+              100: '#dbeafe',
+              500: '#3b82f6',
+              600: '#2563eb',
+              700: '#1d4ed8',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* 自定义动画与细节优化 */
+    @keyframes scanline {
+      0% { top: 10%; opacity: 0; }
+      15% { opacity: 1; }
+      85% { opacity: 1; }
+      100% { top: 90%; opacity: 0; }
+    }
+    .animate-scanline {
+      animation: scanline 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    /* 隐藏 html5-qrcode 默认多余的边框 */
+    #reader video {
+      border-radius: 1rem;
+      object-fit: cover !important;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    #reader__scan_region {
+      background: transparent !important;
+    }
+    #reader__dashboard {
+      display: none !important;
+    }
+    /* 平滑滚动条 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(156, 163, 175, 0.4);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col transition-colors duration-200 selection:bg-blue-500 selection:text-white">
+
+  <!-- 顶部导航栏 -->
+  <header class="sticky top-0 z-30 backdrop-blur-md bg-white/80 dark:bg-slate-900/80 border-b border-slate-200/80 dark:border-slate-800/80">
+    <div class="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
+          <!-- 扫码图标 SVG -->
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2m10 0h2a2 2 0 012 2v2m0 10v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2M7 12h10" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight leading-tight">智能扫码工具</h1>
+          <p class="text-xs text-slate-500 dark:text-slate-400">本地离线解析 · 隐私安全</p>
+        </div>
+      </div>
+
+      <!-- 主题切换按钮 -->
+      <button id="themeToggle" aria-label="切换深色模式" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors">
+        <!-- 太阳图标 (深色模式显示) -->
+        <svg id="sunIcon" class="w-5 h-5 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+        </svg>
+        <!-- 月亮图标 (浅色模式显示) -->
+        <svg id="moonIcon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 主内容容器 -->
+  <main class="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- 模式切换选项卡 -->
+    <div class="p-1.5 rounded-2xl bg-slate-200/70 dark:bg-slate-800/80 grid grid-cols-2 gap-1.5 shadow-inner">
+      <button id="tabImage" onclick="switchMode('image')" class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold transition-all duration-200 bg-white dark:bg-slate-700 text-blue-600 dark:text-blue-400 shadow-sm">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+        </svg>
+        <span>上传图片识别</span>
+      </button>
+      <button id="tabCamera" onclick="switchMode('camera')" class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold transition-all duration-200 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+        <span>摄像头实时扫码</span>
+      </button>
+    </div>
+
+    <!-- 模式一：上传图片识别区域 -->
+    <section id="imageSection" class="space-y-4">
+      <div id="dropZone" class="relative group cursor-pointer rounded-3xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-400 bg-white dark:bg-slate-900/60 p-8 sm:p-12 text-center transition-all duration-200 shadow-sm hover:shadow-md">
+        <input type="file" id="fileInput" accept="image/*" class="hidden" />
+        
+        <!-- 默认上传提示 UI -->
+        <div id="uploadPrompt" class="space-y-4">
+          <div class="w-16 h-16 mx-auto rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
+          </div>
+          <div class="space-y-1.5">
+            <p class="text-base sm:text-lg font-semibold text-slate-800 dark:text-slate-100">
+              点击选择图片、拖拽至此，或直接粘贴截图
+            </p>
+            <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+              完美支持手机/平板相册中的二维码截图、条形码照片（PNG / JPG / WebP）
+            </p>
+          </div>
+          <div class="pt-2">
+            <span class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium shadow-sm transition-colors">
+              从相册 / 文件选择
+            </span>
+          </div>
+        </div>
+
+        <!-- 图片预览容器 (上传后显示) -->
+        <div id="previewContainer" class="hidden space-y-4">
+          <div class="relative max-h-72 mx-auto overflow-hidden rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center p-2 border border-slate-200 dark:border-slate-700">
+            <img id="imagePreview" src="" alt="待识别二维码预览" class="max-h-64 w-auto object-contain rounded-xl" />
+          </div>
+          <div class="flex items-center justify-center gap-3">
+            <button type="button" onclick="triggerFileSelect(event)" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-sm font-medium transition-colors">
+              重新选择图片
+            </button>
+          </div>
+        </div>
+      </div>
+      <!-- 隐藏的文件解码挂载点 -->
+      <div id="file-reader-hidden" class="hidden"></div>
+    </section>
+
+    <!-- 模式二：摄像头实时扫码区域 -->
+    <section id="cameraSection" class="hidden space-y-4">
+      <div class="relative rounded-3xl overflow-hidden bg-slate-900 border border-slate-800 shadow-lg aspect-[4/3] sm:aspect-video flex items-center justify-center">
+        <!-- 摄像头视频流渲染容器 -->
+        <div id="reader" class="w-full h-full"></div>
+
+        <!-- 扫描框视觉引导层 -->
+        <div id="scannerOverlay" class="pointer-events-none absolute inset-0 flex items-center justify-center hidden">
+          <div class="relative w-56 h-56 sm:w-64 sm:h-64 border-2 border-white/40 rounded-3xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
+            <!-- 四角高亮边框 -->
+            <div class="absolute -top-0.5 -left-0.5 w-7 h-7 border-t-4 border-l-4 border-blue-500 rounded-tl-2xl"></div>
+            <div class="absolute -top-0.5 -right-0.5 w-7 h-7 border-t-4 border-r-4 border-blue-500 rounded-tr-2xl"></div>
+            <div class="absolute -bottom-0.5 -left-0.5 w-7 h-7 border-b-4 border-l-4 border-blue-500 rounded-bl-2xl"></div>
+            <div class="absolute -bottom-0.5 -right-0.5 w-7 h-7 border-b-4 border-r-4 border-blue-500 rounded-br-2xl"></div>
+            <!-- 动态激光扫描线 -->
+            <div class="absolute left-3 right-3 h-0.5 bg-gradient-to-r from-transparent via-blue-400 to-transparent shadow-[0_0_8px_#60a5fa] animate-scanline"></div>
+          </div>
+          <p class="absolute bottom-4 text-xs sm:text-sm text-white/90 bg-black/50 backdrop-blur-sm px-3.5 py-1.5 rounded-full">
+            将二维码或条形码放入框内即可自动识别
+          </p>
+        </div>
+
+        <!-- 摄像头未启动或权限提示占位 -->
+        <div id="cameraPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-slate-300 space-y-4">
+          <div class="w-14 h-14 rounded-2xl bg-slate-800 flex items-center justify-center text-blue-400">
+            <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div class="space-y-1 max-w-sm">
+            <p id="cameraStatusTitle" class="font-semibold text-white">准备启动摄像头</p>
+            <p id="cameraStatusDesc" class="text-xs text-slate-400">请在浏览器弹出的权限请求中点击“允许”</p>
+          </div>
+          <button id="startCameraBtn" onclick="startCamera()" class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors shadow-md">
+            启动摄像头
+          </button>
+        </div>
+      </div>
+
+      <!-- 摄像头控制栏 -->
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex items-center gap-2 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+          <span id="camIndicator" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+          <span id="camLabel">摄像头未开启</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="switchCamBtn" onclick="toggleCameraFacing()" disabled class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:pointer-events-none dark:bg-slate-800 dark:hover:bg-slate-700 text-xs sm:text-sm font-medium transition-colors">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span>切换前后摄像头</span>
+          </button>
+          <button id="stopCamBtn" onclick="stopCamera()" class="hidden px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 text-xs sm:text-sm font-medium transition-colors">
+            停止
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 识别结果展示卡片 (默认隐藏，识别成功后高亮显示) -->
+    <section id="resultSection" class="hidden transition-all duration-300">
+      <div class="rounded-3xl bg-white dark:bg-slate-900 border-2 border-blue-500/80 dark:border-blue-500/60 p-5 sm:p-6 shadow-xl shadow-blue-500/5 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <span class="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+            </span>
+            <div>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white">识别成功</h2>
+              <p id="resultMeta" class="text-xs text-slate-500 dark:text-slate-400">格式: QR_CODE · 刚刚</p>
+            </div>
+          </div>
+          <span id="urlBadge" class="hidden px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 text-xs font-semibold">
+            网址链接
+          </span>
+        </div>
+
+        <!-- 解析出的文本/URL内容框 -->
+        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 break-all font-mono text-sm sm:text-base text-slate-800 dark:text-slate-200 select-all leading-relaxed" id="resultText">
+        </div>
+
+        <!-- 针对 Google Play 链接的专属贴心提示 -->
+        <div id="playStoreHint" class="hidden flex items-start gap-2.5 p-3.5 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 text-xs sm:text-sm text-indigo-800 dark:text-indigo-200">
+          <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <div>
+            <span class="font-semibold">检测到 Google Play 商店链接：</span>点击下方“打开链接”按钮即可直接唤起 Play 商店安装页面。
+          </div>
+        </div>
+
+        <!-- 操作按钮组 -->
+        <div class="flex flex-col sm:flex-row gap-3 pt-1">
+          <a id="openUrlBtn" href="#" target="_blank" rel="noopener noreferrer" class="hidden flex-1 flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-sm sm:text-base shadow-md shadow-blue-500/25 transition-all active:scale-[0.99]">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+            </svg>
+            <span>打开链接</span>
+          </a>
+          <button onclick="copyCurrentResult()" class="flex-1 flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-semibold text-sm sm:text-base transition-all active:scale-[0.99]">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span>复制内容</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 本地扫码历史记录 -->
+    <section class="space-y-3 pt-2">
+      <div class="flex items-center justify-between px-1">
+        <div class="flex items-center gap-2">
+          <h3 class="text-sm font-bold text-slate-700 dark:text-slate-300">最近扫码记录</h3>
+          <span id="historyCount" class="px-2 py-0.5 text-xs font-medium rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">0</span>
+        </div>
+        <button id="clearHistoryBtn" onclick="clearHistory()" class="hidden text-xs font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 transition-colors">
+          清空记录
+        </button>
+      </div>
+
+      <div id="historyList" class="space-y-2.5">
+        <!-- 空状态提示 -->
+        <div id="emptyHistory" class="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white/50 dark:bg-slate-900/40 p-8 text-center text-sm text-slate-400 dark:text-slate-500">
+          暂无扫码记录，识别结果将自动保存在本地浏览器中
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 隐藏用于复制的辅助输入框 -->
+  <textarea id="clipboardHelper" class="fixed -top-96 left-0 opacity-0 pointer-events-none" readonly></textarea>
+
+  <!-- 底部轻量级 Toast 提示框 -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-3 transition-all duration-300">
+    <div id="toastInner" class="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900/95 dark:bg-slate-800/95 text-white text-sm font-medium shadow-xl backdrop-blur-md border border-white/10">
+      <span id="toastIcon"></span>
+      <span id="toastMsg">提示信息</span>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * 全局状态管理
+     */
+    let currentMode = 'image'; // 'image' | 'camera'
+    let html5QrCode = null;
+    let isCameraRunning = false;
+    let currentFacingMode = 'environment'; // 'environment' (后置) | 'user' (前置)
+    let latestDecodedText = '';
+    let scanHistory = [];
+    const HISTORY_STORAGE_KEY = 'smart_qr_scanner_history_v1';
+
+    /**
+     * 初始化应用
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      initTheme();
+      loadHistory();
+      setupDragAndDrop();
+      setupPasteSupport();
+    });
+
+    /**
+     * 1. 深色/浅色主题自适应与切换
+     */
+    function initTheme() {
+      const savedTheme = localStorage.getItem('qr_theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
+        document.documentElement.classList.add('dark');
+        updateThemeIcons(true);
+      } else {
+        updateThemeIcons(false);
+      }
+
+      document.getElementById('themeToggle').addEventListener('click', () => {
+        const isDark = document.documentElement.classList.toggle('dark');
+        localStorage.setItem('qr_theme', isDark ? 'dark' : 'light');
+        updateThemeIcons(isDark);
+      });
+    }
+
+    function updateThemeIcons(isDark) {
+      document.getElementById('sunIcon').classList.toggle('hidden', !isDark);
+      document.getElementById('moonIcon').classList.toggle('hidden', isDark);
+    }
+
+    /**
+     * 2. 模式切换逻辑 (图片识别 <-> 摄像头实时扫码)
+     */
+    async function switchMode(mode) {
+      if (currentMode === mode) return;
+      currentMode = mode;
+
+      const tabImage = document.getElementById('tabImage');
+      const tabCamera = document.getElementById('tabCamera');
+      const imageSection = document.getElementById('imageSection');
+      const cameraSection = document.getElementById('cameraSection');
+
+      const activeClasses = ['bg-white', 'dark:bg-slate-700', 'text-blue-600', 'dark:text-blue-400', 'shadow-sm'];
+      const inactiveClasses = ['text-slate-600', 'dark:text-slate-400', 'hover:text-slate-900', 'dark:hover:text-slate-200'];
+
+      if (mode === 'image') {
+        tabImage.classList.add(...activeClasses);
+        tabImage.classList.remove(...inactiveClasses);
+        tabCamera.classList.remove(...activeClasses);
+        tabCamera.classList.add(...inactiveClasses);
+
+        cameraSection.classList.add('hidden');
+        imageSection.classList.remove('hidden');
+
+        // 切回图片模式时自动释放摄像头资源
+        await stopCamera();
+      } else {
+        tabCamera.classList.add(...activeClasses);
+        tabCamera.classList.remove(...inactiveClasses);
+        tabImage.classList.remove(...activeClasses);
+        tabImage.classList.add(...inactiveClasses);
+
+        imageSection.classList.add('hidden');
+        cameraSection.classList.remove('hidden');
+
+        // 自动尝试启动摄像头
+        startCamera();
+      }
+    }
+
+    /**
+     * 3. 图片上传、拖拽与剪贴板粘贴识别
+     */
+    function triggerFileSelect(e) {
+      if (e) e.stopPropagation();
+      document.getElementById('fileInput').click();
+    }
+
+    function setupDragAndDrop() {
+      const dropZone = document.getElementById('dropZone');
+      const fileInput = document.getElementById('fileInput');
+
+      dropZone.addEventListener('click', () => fileInput.click());
+
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          processImageFile(e.target.files[0]);
+        }
+      });
+
+      ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dropZone.classList.add('border-blue-500', 'bg-blue-50/40', 'dark:bg-blue-950/20');
+        });
+      });
+
+      ['dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          dropZone.classList.remove('border-blue-500', 'bg-blue-50/40', 'dark:bg-blue-950/20');
+        });
+      });
+
+      dropZone.addEventListener('drop', (e) => {
+        const dt = e.dataTransfer;
+        if (dt && dt.files && dt.files[0]) {
+          processImageFile(dt.files[0]);
+        }
+      });
+    }
+
+    // 支持 Ctrl+V / 手机粘贴截图直接识别
+    function setupPasteSupport() {
+      window.addEventListener('paste', (e) => {
+        const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.indexOf('image') !== -1) {
+            const file = items[i].getAsFile();
+            if (file) {
+              if (currentMode !== 'image') switchMode('image');
+              processImageFile(file);
+              showToast('已从剪贴板读取图片，正在识别...', 'info');
+            }
+            break;
+          }
+        }
+      });
+    }
+
+    /**
+     * 核心图片解码管线：双引擎（html5-qrcode + jsQR 留白增强兜底）
+     */
+    async function processImageFile(file) {
+      if (!file.type.startsWith('image/')) {
+        showToast('请上传有效的图片文件', 'error');
+        return;
+      }
+
+      // 显示图片预览
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        document.getElementById('imagePreview').src = e.target.result;
+        document.getElementById('uploadPrompt').classList.add('hidden');
+        document.getElementById('previewContainer').classList.remove('hidden');
+      };
+      reader.readAsDataURL(file);
+
+      try {
+        // 引擎 1: 使用 Html5Qrcode 扫描文件（支持二维码与多种条形码）
+        const fileScanner = new Html5Qrcode("file-reader-hidden", { verbose: false });
+        const result = await fileScanner.scanFileV2(file, false);
+        fileScanner.clear();
+        handleScanSuccess(result.decodedText, result.result?.format?.formatName || 'QR_CODE');
+      } catch (err1) {
+        // 引擎 2: 针对无白边/裁剪过紧的二维码截图，使用 Canvas 自动添加白边并用 jsQR 再次解析
+        try {
+          const fallbackText = await decodeWithJsQRPadded(file);
+          if (fallbackText) {
+            handleScanSuccess(fallbackText, 'QR_CODE');
+          } else {
+            showToast('未能识别出二维码或条形码，请确保图片清晰完整', 'error');
+          }
+        } catch (err2) {
+          showToast('未能识别出有效码，请更换清晰图片重试', 'error');
+        }
+      }
+    }
+
+    // 为裁剪过紧的二维码添加安全白边后通过 jsQR 识别
+    function decodeWithJsQRPadded(file) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          const padding = 40; // 增加 40px 白色静区，极大提升截图识别率
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          
+          // 限制最大边长保证性能
+          const maxDim = 1200;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.round(w * ratio);
+            h = Math.round(h * ratio);
+          }
+
+          canvas.width = w + padding * 2;
+          canvas.height = h + padding * 2;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, padding, padding, w, h);
+
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          if (typeof jsQR === 'function') {
+            const code = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: "attemptBoth",
+            });
+            resolve(code ? code.data : null);
+          } else {
+            resolve(null);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve(null);
+        };
+        img.src = url;
+      });
+    }
+
+    /**
+     * 4. 摄像头实时扫码逻辑
+     */
+    async function startCamera() {
+      if (isCameraRunning) return;
+
+      const placeholder = document.getElementById('cameraPlaceholder');
+      const statusTitle = document.getElementById('cameraStatusTitle');
+      const statusDesc = document.getElementById('cameraStatusDesc');
+      const startBtn = document.getElementById('startCameraBtn');
+
+      statusTitle.textContent = '正在请求摄像头权限...';
+      statusDesc.textContent = '请允许浏览器访问您的摄像头以开始扫码';
+      startBtn.classList.add('hidden');
+
+      try {
+        if (!html5QrCode) {
+          html5QrCode = new Html5Qrcode("reader", { verbose: false });
+        }
+
+        const config = {
+          fps: 12,
+          qrbox: { width: 240, height: 240 },
+          aspectRatio: 1.333334
+        };
+
+        await html5QrCode.start(
+          { facingMode: currentFacingMode },
+          config,
+          (decodedText, decodedResult) => {
+            // 防止同一二维码在毫秒内重复触发震动和提示
+            if (decodedText !== latestDecodedText || document.getElementById('resultSection').classList.contains('hidden')) {
+              if (navigator.vibrate) navigator.vibrate(80);
+              const formatName = decodedResult?.result?.format?.formatName || 'QR_CODE';
+              handleScanSuccess(decodedText, formatName);
+            }
+          },
+          () => { /* 忽略逐帧未检测到码的常规日志 */ }
+        );
+
+        isCameraRunning = true;
+        placeholder.classList.add('hidden');
+        document.getElementById('scannerOverlay').classList.remove('hidden');
+        document.getElementById('switchCamBtn').disabled = false;
+        document.getElementById('stopCamBtn').classList.remove('hidden');
+        
+        const indicator = document.getElementById('camIndicator');
+        indicator.classList.remove('bg-slate-400');
+        indicator.classList.add('bg-emerald-500', 'animate-pulse');
+        document.getElementById('camLabel').textContent = currentFacingMode === 'environment' ? '运行中 · 后置摄像头' : '运行中 · 前置摄像头';
+
+      } catch (err) {
+        isCameraRunning = false;
+        placeholder.classList.remove('hidden');
+        document.getElementById('scannerOverlay').classList.add('hidden');
+        startBtn.classList.remove('hidden');
+        startBtn.textContent = '重试启动摄像头';
+
+        statusTitle.textContent = '无法打开摄像头';
+        statusDesc.textContent = '请检查浏览器摄像头权限设置，或确保当前使用 HTTPS 安全连接（也可直接使用“上传图片识别”）。';
+      }
+    }
+
+    async function stopCamera() {
+      if (html5QrCode && isCameraRunning) {
+        try {
+          await html5QrCode.stop();
+        } catch (e) {
+          console.warn('停止摄像头异常:', e);
+        }
+      }
+      isCameraRunning = false;
+      document.getElementById('scannerOverlay').classList.add('hidden');
+      document.getElementById('cameraPlaceholder').classList.remove('hidden');
+      document.getElementById('cameraStatusTitle').textContent = '摄像头已暂停';
+      document.getElementById('cameraStatusDesc').textContent = '点击下方按钮可随时恢复实时扫码';
+      const startBtn = document.getElementById('startCameraBtn');
+      startBtn.classList.remove('hidden');
+      startBtn.textContent = '开启摄像头';
+
+      document.getElementById('switchCamBtn').disabled = true;
+      document.getElementById('stopCamBtn').classList.add('hidden');
+      
+      const indicator = document.getElementById('camIndicator');
+      indicator.classList.add('bg-slate-400');
+      indicator.classList.remove('bg-emerald-500', 'animate-pulse');
+      document.getElementById('camLabel').textContent = '摄像头未开启';
+    }
+
+    async function toggleCameraFacing() {
+      currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+      await stopCamera();
+      await startCamera();
+    }
+
+    /**
+     * 5. 识别结果处理、URL检测与历史记录
+     */
+    function handleScanSuccess(text, format = 'QR_CODE') {
+      if (!text) return;
+      latestDecodedText = text.trim();
+
+      const resultSection = document.getElementById('resultSection');
+      const resultText = document.getElementById('resultText');
+      const resultMeta = document.getElementById('resultMeta');
+      const openUrlBtn = document.getElementById('openUrlBtn');
+      const urlBadge = document.getElementById('urlBadge');
+      const playStoreHint = document.getElementById('playStoreHint');
+
+      resultText.textContent = latestDecodedText;
+      resultMeta.textContent = `格式: ${format} · ${formatTime(new Date())}`;
+
+      // 检测是否为有效网址或应用协议链接
+      const detectedUrl = extractValidUrl(latestDecodedText);
+      if (detectedUrl) {
+        openUrlBtn.href = detectedUrl;
+        openUrlBtn.classList.remove('hidden');
+        urlBadge.classList.remove('hidden');
+
+        // 检测是否为 Google Play 商店相关链接
+        if (/play\.google\.com|market:\/\//i.test(detectedUrl)) {
+          playStoreHint.classList.remove('hidden');
+        } else {
+          playStoreHint.classList.add('hidden');
+        }
+      } else {
+        openUrlBtn.classList.add('hidden');
+        urlBadge.classList.add('hidden');
+        playStoreHint.classList.add('hidden');
+      }
+
+      resultSection.classList.remove('hidden');
+      resultSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+      addToHistory(latestDecodedText, format, Boolean(detectedUrl));
+      showToast('扫码识别成功！', 'success');
+    }
+
+    // 严谨的 URL 识别（支持 http/https/market/intent 等常见跳转链接）
+    function extractValidUrl(str) {
+      const trimmed = str.trim();
+      if (/^(https?:\/\/|market:\/\/|intent:\/\/)/i.test(trimmed)) {
+        return trimmed;
+      }
+      // 匹配无协议头的标准域名格式（如 play.google.com/...）
+      if (/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+([\/?#].*)?$/.test(trimmed) && !trimmed.includes(' ')) {
+        return 'https://' + trimmed;
+      }
+      return null;
+    }
+
+    /**
+     * 6. 兼容性剪贴板复制 (使用 execCommand 保障 iFrame/移动端内稳定复制)
+     */
+    function copyText(text) {
+      if (!text) return;
+      const helper = document.getElementById('clipboardHelper');
+      helper.value = text;
+      helper.select();
+      helper.setSelectionRange(0, 99999);
+      try {
+        const successful = document.execCommand('copy');
+        if (successful) {
+          showToast('已复制到剪贴板', 'success');
+        } else {
+          throw new Error('execCommand failed');
+        }
+      } catch (err) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text)
+            .then(() => showToast('已复制到剪贴板', 'success'))
+            .catch(() => showToast('复制失败，请长按文本手动复制', 'error'));
+        } else {
+          showToast('复制失败，请长按文本手动复制', 'error');
+        }
+      }
+    }
+
+    function copyCurrentResult() {
+      copyText(latestDecodedText);
+    }
+
+    /**
+     * 7. 本地历史记录管理 (LocalStorage)
+     */
+    function loadHistory() {
+      try {
+        const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+        scanHistory = raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        scanHistory = [];
+      }
+      renderHistory();
+    }
+
+    function addToHistory(text, format, isUrl) {
+      // 去重：如果已存在相同内容则移到最顶部
+      scanHistory = scanHistory.filter(item => item.text !== text);
+      scanHistory.unshift({
+        id: Date.now(),
+        text,
+        format,
+        isUrl,
+        timestamp: new Date().toISOString()
+      });
+      // 最多保留 20 条记录
+      if (scanHistory.length > 20) scanHistory.pop();
+      try {
+        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(scanHistory));
+      } catch (e) {}
+      renderHistory();
+    }
+
+    function clearHistory() {
+      scanHistory = [];
+      try {
+        localStorage.removeItem(HISTORY_STORAGE_KEY);
+      } catch (e) {}
+      renderHistory();
+      showToast('已清空历史记录', 'info');
+    }
+
+    function renderHistory() {
+      const listEl = document.getElementById('historyList');
+      const countEl = document.getElementById('historyCount');
+      const clearBtn = document.getElementById('clearHistoryBtn');
+
+      countEl.textContent = scanHistory.length;
+
+      if (scanHistory.length === 0) {
+        clearBtn.classList.add('hidden');
+        listEl.innerHTML = `
+          <div class="rounded-2xl border border-slate-200/80 dark:border-slate-800/80 bg-white/50 dark:bg-slate-900/40 p-8 text-center text-sm text-slate-400 dark:text-slate-500">
+            暂无扫码记录，识别结果将自动保存在本地浏览器中
+          </div>
+        `;
+        return;
+      }
+
+      clearBtn.classList.remove('hidden');
+      listEl.innerHTML = scanHistory.map(item => {
+        const url = item.isUrl ? extractValidUrl(item.text) : null;
+        const safeText = escapeHtml(item.text);
+        const timeStr = formatTime(new Date(item.timestamp));
+
+        return `
+          <div class="group rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-blue-400/60 transition-colors shadow-sm">
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex items-center gap-2 text-xs text-slate-400 dark:text-slate-500">
+                <span class="font-medium text-slate-500 dark:text-slate-400">${escapeHtml(item.format)}</span>
+                <span>·</span>
+                <span>${timeStr}</span>
+                ${url ? '<span class="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-medium">链接</span>' : ''}
+              </div>
+              <p class="text-sm font-mono text-slate-800 dark:text-slate-200 truncate" title="${safeText}">${safeText}</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              ${url ? `
+                <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/70 dark:hover:bg-blue-900/70 text-blue-600 dark:text-blue-400 text-xs font-semibold transition-colors">
+                  打开链接
+                </a>
+              ` : ''}
+              <button onclick='copyText(${JSON.stringify(item.text)})' class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold transition-colors">
+                复制
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /**
+     * 8. Toast 提示框与工具函数
+     */
+    let toastTimer = null;
+    function showToast(message, type = 'info') {
+      const toast = document.getElementById('toast');
+      const toastMsg = document.getElementById('toastMsg');
+      const toastIcon = document.getElementById('toastIcon');
+
+      toastMsg.textContent = message;
+      if (type === 'success') {
+        toastIcon.innerHTML = `<svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>`;
+      } else if (type === 'error') {
+        toastIcon.innerHTML = `<svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>`;
+      } else {
+        toastIcon.innerHTML = `<svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>`;
+      }
+
+      toast.classList.remove('opacity-0', 'translate-y-3');
+      toast.classList.add('opacity-100', 'translate-y-0');
+
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', 'translate-y-3');
+      }, 2600);
+    }
+
+    function formatTime(date) {
+      const h = String(date.getHours()).padStart(2, '0');
+      const m = String(date.getMinutes()).padStart(2, '0');
+      const s = String(date.getSeconds()).padStart(2, '0');
+      return `${h}:${m}:${s}`;
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+  </script>
+</body>
+</html>
